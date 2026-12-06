@@ -290,17 +290,22 @@ export function seedSystemData(): void {
       pmUserId, 'Engr. Clarissa Reyes', 'Completed', 100
     ).lastInsertRowid);
 
-    // Demo Milestones
+    // Demo Milestones (with start_date and sequential dependencies for Gantt scheduling)
     const insertMs = db.prepare(`
-      INSERT INTO project_milestones (company_id, project_id, title, description, due_date, weight_pct, status, completed_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+      INSERT INTO project_milestones (company_id, project_id, title, description, start_date, due_date, weight_pct, status, depends_on_milestone_id, completed_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
     `);
-    insertMs.run(companyId, p1, 'Site Clearing & Foundation Footings', 'Excavation, rebar fabrication, and concrete pouring for isolated footings', '2026-09-15', 25, 'Completed', '2026-09-14');
-    insertMs.run(companyId, p1, 'Structural Frame & 2F Decking', 'Columns, girders, and second floor suspended slab', '2026-11-10', 35, 'Completed', '2026-11-12');
-    insertMs.run(companyId, p1, 'MEPFS Rough-Ins & Masonry', 'Electrical conduits, sanitary lines, and CHB wall partitions', '2026-12-20', 25, 'In Progress', null);
-    insertMs.run(companyId, p1, 'Architectural Finishes & Turnover', 'Tiling, painting, storefront glazing, and punchlist', '2027-01-30', 15, 'Pending', null);
-    insertMs.run(companyId, p2, 'Substructure & Tie Beams', 'Footing, column starters, and ground tie beams', '2026-10-25', 30, 'Completed', '2026-10-24');
-    insertMs.run(companyId, p2, '2F & 3F Structural Framing', 'Reinforced concrete columns, beams, and slabs', '2026-12-18', 35, 'Delayed', null);
+    const p1m1 = Number(insertMs.run(companyId, p1, 'Site Clearing & Foundation Footings', 'Excavation, rebar fabrication, and concrete pouring for isolated footings', '2026-08-15', '2026-09-15', 25, 'Completed', null, '2026-09-14').lastInsertRowid);
+    const p1m2 = Number(insertMs.run(companyId, p1, 'Structural Frame & 2F Decking', 'Columns, girders, and second floor suspended slab', '2026-09-16', '2026-11-10', 35, 'Completed', p1m1, '2026-11-12').lastInsertRowid);
+    const p1m3 = Number(insertMs.run(companyId, p1, 'MEPFS Rough-Ins & Masonry', 'Electrical conduits, sanitary lines, and CHB wall partitions', '2026-11-11', '2026-12-20', 25, 'In Progress', p1m2, null).lastInsertRowid);
+    insertMs.run(companyId, p1, 'Architectural Finishes & Turnover', 'Tiling, painting, storefront glazing, and punchlist', '2026-12-21', '2027-01-30', 15, 'Pending', p1m3, null);
+
+    const p2m1 = Number(insertMs.run(companyId, p2, 'Substructure & Tie Beams', 'Footing, column starters, and ground tie beams', '2026-09-01', '2026-10-25', 30, 'Completed', null, '2026-10-24').lastInsertRowid);
+    const p2m2 = Number(insertMs.run(companyId, p2, '2F & 3F Structural Framing', 'Reinforced concrete columns, beams, and slabs', '2026-10-26', '2026-12-18', 35, 'Delayed', p2m1, null).lastInsertRowid);
+    insertMs.run(companyId, p2, 'Roofing, Masonry & Interior Fit-Out', 'Roof trusses, waterproofing, plastering, and finishes', '2026-12-19', '2027-03-15', 35, 'Pending', p2m2, null);
+
+    const p3m1 = Number(insertMs.run(companyId, p3, 'Concrete Slab Scarifying & Prep', 'Surface grinding, joint cutting, and vapor barrier', '2026-06-01', '2026-07-25', 40, 'Completed', null, '2026-07-23').lastInsertRowid);
+    insertMs.run(companyId, p3, 'Epoxy Coating & Hydraulic Dock Levelers', 'High-load epoxy pour and 4-bay dock commissioning', '2026-07-26', '2026-10-15', 60, 'Completed', p3m1, '2026-10-12');
 
     // Demo Quotations
     const q1Res = db.prepare(`
@@ -459,10 +464,74 @@ export function seedSystemData(): void {
     insertAct.run(companyId, p1, prog1, '2026-12-03', 'Storefront Aluminum Mullion Delivery', 'Waiting for supplier anodized finish clearance', 'Delayed', 'Supplier mill backlog in Valenzuela');
     insertAct.run(companyId, p2, prog2, '2026-12-03', '3F Column Rebar Splicing', 'Tying 20mm main vertical bars and 10mm lateral ties', 'On Track', '');
 
-    // Audit Log Entry
-    db.prepare(`
-      INSERT INTO audit_logs (company_id, user_id, user_email, action, entity_type, entity_id, details)
-      VALUES (?, ?, ?, 'SEED_DEMO', 'company', ?, 'Initialized BuildTrack PH demonstration company workspace')
-    `).run(companyId, demoUserId, 'demo@buildtrack.ph', String(companyId));
+    // Demo Audit Log Entries (Multi-member accountability feed)
+    const insertDemoAudit = db.prepare(`
+      INSERT INTO audit_logs (company_id, user_id, user_email, action, entity_type, entity_id, details, created_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+    `);
+    insertDemoAudit.run(companyId, demoUserId, 'demo@buildtrack.ph', 'SEED_DEMO', 'company', String(companyId), 'Initialized BuildTrack PH demonstration company workspace', '-72 hours');
+    insertDemoAudit.run(companyId, demoUserId, 'demo@buildtrack.ph', 'CREATE_PROJECT', 'project', String(p1), 'PRJ-2026-001 · Westgrove Commercial Retail Annex', '-60 hours');
+    insertDemoAudit.run(companyId, pmUserId, 'pm@maharlikabuilders.ph', 'CREATE_QUOTATION', 'quotation', String(q1Id), 'QT-2026-001 · Phase 2 Structural & Architectural Works', '-48 hours');
+    insertDemoAudit.run(companyId, accUserId, 'accounting@maharlikabuilders.ph', 'CREATE_INVOICE', 'invoice', String(inv1Id), 'INV-2026-001 · Down Payment (₱1,940,000.00)', '-36 hours');
+    insertDemoAudit.run(companyId, accUserId, 'accounting@maharlikabuilders.ph', 'RECORD_PAYMENT', 'payment', '1', 'PAY-2026-001 · ₱1,940,000.00 (Bank Transfer)', '-24 hours');
+    insertDemoAudit.run(companyId, pmUserId, 'pm@maharlikabuilders.ph', 'CREATE_EXPENSE', 'expense', '1', 'EXP-2026-001 · Construction Materials (₱485,000.00)', '-14 hours');
+    insertDemoAudit.run(companyId, pmUserId, 'pm@maharlikabuilders.ph', 'LOG_PROGRESS', 'progress', String(prog2), 'PR-2026-015 · 42% completion', '-5 hours');
+    insertDemoAudit.run(companyId, accUserId, 'accounting@maharlikabuilders.ph', 'CREATE_INVOICE', 'invoice', String(inv2Id), 'INV-2026-002 · Progress Billing (₱1,309,500.00)', '-2 hours');
+  }
+
+  // Idempotent backfill for existing demo database if it only had SEED_DEMO
+  const demoCompany = db.prepare('SELECT id FROM companies WHERE is_demo = 1 LIMIT 1').get() as { id: number } | undefined;
+  if (demoCompany) {
+    const demoAuditCount = (db.prepare('SELECT COUNT(*) as c FROM audit_logs WHERE company_id = ?').get(demoCompany.id) as { c: number }).c;
+    if (demoAuditCount <= 1) {
+      const demoOwner = db.prepare("SELECT id, email FROM users WHERE email = 'demo@buildtrack.ph'").get() as { id: number; email: string } | undefined;
+      const demoPm = db.prepare("SELECT id, email FROM users WHERE email = 'pm@maharlikabuilders.ph'").get() as { id: number; email: string } | undefined;
+      const demoAcc = db.prepare("SELECT id, email FROM users WHERE email = 'accounting@maharlikabuilders.ph'").get() as { id: number; email: string } | undefined;
+      const firstProj = db.prepare('SELECT id, project_ref, title FROM projects WHERE company_id = ? ORDER BY id ASC LIMIT 1').get(demoCompany.id) as any;
+      const firstInv = db.prepare('SELECT id, invoice_no, billing_type, total_amount FROM invoices WHERE company_id = ? ORDER BY id ASC LIMIT 1').get(demoCompany.id) as any;
+      const firstExp = db.prepare('SELECT id, expense_ref, category_name, amount FROM expenses WHERE company_id = ? ORDER BY id ASC LIMIT 1').get(demoCompany.id) as any;
+
+      const backfillAudit = db.prepare(`
+        INSERT INTO audit_logs (company_id, user_id, user_email, action, entity_type, entity_id, details, created_at)
+        VALUES (?, ?, ?, ?, ?, ?, ?, datetime('now', ?))
+      `);
+      if (demoOwner && firstProj) {
+        backfillAudit.run(demoCompany.id, demoOwner.id, demoOwner.email, 'CREATE_PROJECT', 'project', String(firstProj.id), `${firstProj.project_ref} · ${firstProj.title}`, '-48 hours');
+      }
+      if (demoPm) {
+        backfillAudit.run(demoCompany.id, demoPm.id, demoPm.email, 'CREATE_QUOTATION', 'quotation', '1', 'QT-2026-001 · Phase 2 Structural & Architectural Works', '-36 hours');
+      }
+      if (demoAcc && firstInv) {
+        backfillAudit.run(demoCompany.id, demoAcc.id, demoAcc.email, 'CREATE_INVOICE', 'invoice', String(firstInv.id), `${firstInv.invoice_no} · ${firstInv.billing_type}`, '-24 hours');
+      }
+      if (demoPm && firstExp) {
+        backfillAudit.run(demoCompany.id, demoPm.id, demoPm.email, 'CREATE_EXPENSE', 'expense', String(firstExp.id), `${firstExp.expense_ref} · ${firstExp.category_name} (₱${Number(firstExp.amount).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`, '-12 hours');
+      }
+      if (demoPm) {
+        backfillAudit.run(demoCompany.id, demoPm.id, demoPm.email, 'LOG_PROGRESS', 'progress', '1', 'PR-2026-015 · 42% completion', '-4 hours');
+      }
+    }
+
+    // Idempotent backfill for milestone start_date and dependency chains in existing demo DB
+    const demoProjects = db.prepare('SELECT id, start_date FROM projects WHERE company_id = ?').all(demoCompany.id) as { id: number; start_date: string }[];
+    for (const dp of demoProjects) {
+      const pMs = db.prepare('SELECT id, start_date, due_date, depends_on_milestone_id FROM project_milestones WHERE project_id = ? AND company_id = ? ORDER BY due_date ASC, id ASC').all(dp.id, demoCompany.id) as any[];
+      let prevId: number | null = null;
+      let prevDue = dp.start_date;
+      for (const m of pMs) {
+        const needsStart = !m.start_date;
+        const needsDep = prevId !== null && m.depends_on_milestone_id === null;
+        if (needsStart || needsDep) {
+          db.prepare(`
+            UPDATE project_milestones
+            SET start_date = COALESCE(NULLIF(start_date, ''), ?),
+                depends_on_milestone_id = COALESCE(depends_on_milestone_id, ?)
+            WHERE id = ?
+          `).run(prevDue || m.due_date, prevId, m.id);
+        }
+        prevId = m.id;
+        prevDue = m.due_date;
+      }
+    }
   }
 }

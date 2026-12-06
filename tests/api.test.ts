@@ -175,7 +175,73 @@ describe('BuildTrack PH API & Isolation Tests', () => {
     assert.equal(updatedInv.amount_paid, 50000);
     assert.equal(updatedInv.status, 'Partially Paid');
 
-    // 6. Verify demo account cannot see Test Builders Corp's client/project (Company Isolation)
+    // 5b. Log Expense & verify Dashboard Recent Activities accountability feed
+    const expRes = await api('/api/expenses', {
+      method: 'POST',
+      token,
+      body: {
+        project_id: project.id,
+        category_name: 'Construction Materials',
+        description: 'Steel framing & cement',
+        amount: 25000,
+        expense_date: '2026-12-06',
+      },
+    });
+    assert.equal(expRes.status, 201);
+
+    const dashRes = await api('/api/dashboard', { token });
+    assert.equal(dashRes.status, 200);
+    const dashData = await dashRes.json();
+    assert.ok(Array.isArray(dashData.recentActivities));
+    const actions = dashData.recentActivities.map((a: any) => a.action);
+    assert.ok(actions.includes('CREATE_PROJECT'));
+    assert.ok(actions.includes('CREATE_QUOTATION'));
+    assert.ok(actions.includes('CREATE_INVOICE'));
+    assert.ok(actions.includes('RECORD_PAYMENT'));
+    assert.ok(actions.includes('CREATE_EXPENSE'));
+    const expAct = dashData.recentActivities.find((a: any) => a.action === 'CREATE_EXPENSE');
+    assert.equal(expAct.actorName, 'Engr. Test Owner');
+    assert.equal(expAct.category, 'expenses');
+    assert.equal(expAct.section, 'expenses');
+
+    // 5c. Create sequential project milestones with dependencies and verify GET /api/projects includes them
+    const ms1Res = await api(`/api/projects/${project.id}/milestones`, {
+      method: 'POST',
+      token,
+      body: {
+        title: 'Framing & Partitions',
+        start_date: '2026-12-01',
+        due_date: '2026-12-20',
+        weight_pct: 50,
+        status: 'In Progress',
+      },
+    });
+    assert.equal(ms1Res.status, 201);
+    const ms1 = await ms1Res.json();
+
+    const ms2Res = await api(`/api/projects/${project.id}/milestones`, {
+      method: 'POST',
+      token,
+      body: {
+        title: 'Ceiling & Final Paint',
+        start_date: '2026-12-21',
+        due_date: '2027-01-20',
+        weight_pct: 50,
+        depends_on_milestone_id: ms1.id,
+      },
+    });
+    assert.equal(ms2Res.status, 201);
+    const ms2 = await ms2Res.json();
+    assert.equal(ms2.depends_on_milestone_id, ms1.id);
+
+    const projListRes = await api('/api/projects', { token });
+    assert.equal(projListRes.status, 200);
+    const projList = await projListRes.json();
+    const ganttProj = projList.find((x: any) => x.id === project.id);
+    assert.equal(ganttProj.milestones.length, 2);
+    assert.equal(ganttProj.milestones[1].depends_on_milestone_id, ms1.id);
+
+    // 6. Verify demo account cannot see Test Builders Corp's client/project/activities (Company Isolation)
     const demoLogin = await api('/api/auth/login', {
       method: 'POST',
       body: { email: 'demo@buildtrack.ph', password: 'Demo@2026!' },
@@ -186,6 +252,12 @@ describe('BuildTrack PH API & Isolation Tests', () => {
     const demoClientsRes = await api('/api/clients', { token: demoAuth.token });
     const demoClients = await demoClientsRes.json();
     assert.equal(demoClients.some((c: any) => c.name === 'Makati Realty Corp'), false);
+
+    const demoDashRes = await api('/api/dashboard', { token: demoAuth.token });
+    assert.equal(demoDashRes.status, 200);
+    const demoDash = await demoDashRes.json();
+    assert.ok(demoDash.recentActivities.length >= 5);
+    assert.equal(demoDash.recentActivities.some((a: any) => String(a.details).includes('BGC Fit-Out Works')), false);
 
     // 7. Non-super-admin cannot access /api/admin/overview
     const forbiddenAdmin = await api('/api/admin/overview', { token });

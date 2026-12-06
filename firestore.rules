@@ -1,0 +1,291 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // 1. Global Safety Net (Default Deny)
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    // 2. Hardened Global Helpers
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerified() {
+      return isSignedIn() && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isAdmin() {
+      return isVerified() && (
+        request.auth.token.email == 'markalfonjavierto@gmail.com' ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
+      );
+    }
+
+    function isOwner(userId) {
+      return isVerified() && request.auth.uid == userId;
+    }
+
+    function isCompanyOwner(companyId) {
+      return isVerified() &&
+        exists(/databases/$(database)/documents/companies/$(companyId)) &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.ownerUid == request.auth.uid;
+    }
+
+    function isCompanyMember(companyId) {
+      return isVerified() && (
+        isCompanyOwner(companyId) ||
+        (
+          exists(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)) &&
+          get(/databases/$(database)/documents/companies/$(companyId)/members/$(request.auth.uid)).data.status == 'active'
+        )
+      );
+    }
+
+    function isCompanySuspended(companyId) {
+      return exists(/databases/$(database)/documents/companies/$(companyId)) &&
+        get(/databases/$(database)/documents/companies/$(companyId)).data.status == 'suspended';
+    }
+
+    // 3. Entity Validation Blueprints
+    function isValidUserPrivateProfile(data, userId) {
+      return data.keys().hasAll(['uid', 'email', 'fullName', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['uid', 'email', 'fullName', 'activeCompanyId', 'createdAt', 'updatedAt'])
+        && data.uid == userId
+        && isValidId(data.uid)
+        && data.email is string && data.email.size() >= 3 && data.email.size() <= 255
+        && data.fullName is string && data.fullName.size() >= 1 && data.fullName.size() <= 150
+        && (!('activeCompanyId' in data) || (data.activeCompanyId is string && data.activeCompanyId.size() <= 128))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidCompany(data) {
+      return data.keys().hasAll(['ownerUid', 'name', 'planSlug', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['ownerUid', 'name', 'tin', 'city', 'province', 'planSlug', 'status', 'createdAt', 'updatedAt'])
+        && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && (!('tin' in data) || (data.tin is string && data.tin.size() <= 50))
+        && (!('city' in data) || (data.city is string && data.city.size() <= 120))
+        && (!('province' in data) || (data.province is string && data.province.size() <= 120))
+        && data.planSlug in ['starter', 'professional', 'business']
+        && data.status in ['active', 'suspended']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidMember(data, companyId) {
+      return data.keys().hasAll(['companyId', 'userUid', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['companyId', 'userUid', 'role', 'status', 'createdAt', 'updatedAt'])
+        && data.companyId == companyId
+        && isValidId(data.userUid)
+        && data.role in ['owner_admin', 'project_manager', 'accountant', 'staff']
+        && data.status in ['active', 'disabled']
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidClient(data, companyId) {
+      return data.keys().hasAll(['companyId', 'ownerUid', 'name', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['companyId', 'ownerUid', 'name', 'companyName', 'phone', 'email', 'createdAt', 'updatedAt'])
+        && data.companyId == companyId
+        && isValidId(data.ownerUid)
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 200
+        && (!('companyName' in data) || (data.companyName is string && data.companyName.size() <= 200))
+        && (!('phone' in data) || (data.phone is string && data.phone.size() <= 60))
+        && (!('email' in data) || (data.email is string && data.email.size() <= 255))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, companyId) {
+      return data.keys().hasAll(['companyId', 'ownerUid', 'projectRef', 'title', 'status', 'contractAmount', 'completionPct', 'createdAt', 'updatedAt'])
+        && data.keys().hasOnly(['companyId', 'ownerUid', 'projectRef', 'title', 'status', 'contractAmount', 'completionPct', 'createdAt', 'updatedAt'])
+        && data.companyId == companyId
+        && isValidId(data.ownerUid)
+        && data.projectRef is string && data.projectRef.size() >= 1 && data.projectRef.size() <= 64
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 240
+        && data.status in ['Planning', 'Ongoing', 'On Hold', 'Completed', 'Cancelled']
+        && data.contractAmount is number && data.contractAmount >= 0
+        && data.completionPct is number && data.completionPct >= 0 && data.completionPct <= 100
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidAuditLog(data, companyId) {
+      return data.keys().hasAll(['companyId', 'actorUid', 'action', 'entityType', 'createdAt'])
+        && data.keys().hasOnly(['companyId', 'actorUid', 'action', 'entityType', 'createdAt'])
+        && data.companyId == companyId
+        && data.actorUid == request.auth.uid
+        && data.action is string && data.action.size() >= 1 && data.action.size() <= 80
+        && data.entityType is string && data.entityType.size() >= 1 && data.entityType.size() <= 80
+        && data.createdAt == request.time;
+    }
+
+    // 4. Admins Collection (Read-only for admins; managed out-of-band)
+    match /admins/{adminId} {
+      allow get: if isValidId(adminId) && isOwner(adminId);
+      allow list, write: if false;
+    }
+
+    // 5. Connection test path (for startup testConnection check)
+    match /test/connection {
+      allow get: if isSignedIn();
+      allow list, write: if false;
+    }
+
+    // 6. User Private PII Split Collection
+    match /users/{userId}/private/{docId} {
+      allow get: if isValidId(userId) && isValidId(docId) && (isOwner(userId) || isAdmin());
+      allow list: if isValidId(userId) && (isOwner(userId) || isAdmin());
+      allow create: if isValidId(userId) && isValidId(docId)
+        && isOwner(userId)
+        && isValidUserPrivateProfile(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId) && isValidId(docId)
+        && (isOwner(userId) || isAdmin())
+        && isValidUserPrivateProfile(incoming(), userId)
+        && incoming().uid == existing().uid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly(['fullName', 'activeCompanyId', 'updatedAt']);
+      allow delete: if isAdmin();
+    }
+
+    // 7. Companies & Nested Subcollections
+    match /companies/{companyId} {
+      allow get: if isValidId(companyId) && (isCompanyMember(companyId) || isAdmin());
+      allow list: if isVerified() && (resource.data.ownerUid == request.auth.uid || isAdmin());
+      allow create: if isValidId(companyId)
+        && isVerified()
+        && isValidCompany(incoming())
+        && incoming().ownerUid == request.auth.uid
+        && incoming().status == 'active'
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(companyId)
+        && isVerified()
+        && isValidCompany(incoming())
+        && incoming().ownerUid == existing().ownerUid
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && (
+          isAdmin() ||
+          (
+            existing().ownerUid == request.auth.uid
+            && incoming().status == existing().status
+            && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'tin', 'city', 'province', 'planSlug', 'updatedAt'])
+          )
+        );
+      allow delete: if isValidId(companyId) && isAdmin();
+
+      match /members/{memberId} {
+        allow get: if isValidId(companyId) && isValidId(memberId) && (isCompanyMember(companyId) || isAdmin());
+        allow list: if isValidId(companyId) && (
+          isAdmin() ||
+          resource.data.userUid == request.auth.uid ||
+          isCompanyOwner(companyId)
+        );
+        allow create: if isValidId(companyId) && isValidId(memberId)
+          && isVerified()
+          && !isCompanySuspended(companyId)
+          && isValidMember(incoming(), companyId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isCompanyOwner(companyId) || isAdmin());
+        allow update: if isValidId(companyId) && isValidId(memberId)
+          && isVerified()
+          && isValidMember(incoming(), companyId)
+          && incoming().companyId == existing().companyId
+          && incoming().userUid == existing().userUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isCompanyOwner(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['role', 'status', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(memberId) && (isCompanyOwner(companyId) || isAdmin());
+      }
+
+      match /clients/{clientId} {
+        allow get: if isValidId(companyId) && isValidId(clientId) && (isCompanyMember(companyId) || isAdmin());
+        allow list: if isValidId(companyId) && (isCompanyMember(companyId) || isAdmin()) && resource.data.companyId == companyId;
+        allow create: if isValidId(companyId) && isValidId(clientId)
+          && isVerified()
+          && !isCompanySuspended(companyId)
+          && isValidClient(incoming(), companyId)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isCompanyMember(companyId) || isAdmin());
+        allow update: if isValidId(companyId) && isValidId(clientId)
+          && isVerified()
+          && isValidClient(incoming(), companyId)
+          && incoming().companyId == existing().companyId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (isCompanyMember(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['name', 'companyName', 'phone', 'email', 'updatedAt']))
+          );
+        allow delete: if isValidId(companyId) && isValidId(clientId) && (isCompanyOwner(companyId) || isAdmin());
+      }
+
+      match /projects/{projectId} {
+        allow get: if isValidId(companyId) && isValidId(projectId) && (isCompanyMember(companyId) || isAdmin());
+        allow list: if isValidId(companyId) && (isCompanyMember(companyId) || isAdmin()) && resource.data.companyId == companyId;
+        allow create: if isValidId(companyId) && isValidId(projectId)
+          && isVerified()
+          && !isCompanySuspended(companyId)
+          && isValidProject(incoming(), companyId)
+          && incoming().ownerUid == request.auth.uid
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && (isCompanyMember(companyId) || isAdmin());
+        allow update: if isValidId(companyId) && isValidId(projectId)
+          && isVerified()
+          && isValidProject(incoming(), companyId)
+          && incoming().companyId == existing().companyId
+          && incoming().ownerUid == existing().ownerUid
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && (
+            isAdmin() ||
+            (
+              isCompanyMember(companyId)
+              && !(existing().status in ['Completed', 'Cancelled'])
+              && (
+                (isCompanyOwner(companyId) && incoming().diff(existing()).affectedKeys().hasOnly(['title', 'status', 'contractAmount', 'completionPct', 'updatedAt'])) ||
+                incoming().diff(existing()).affectedKeys().hasOnly(['status', 'completionPct', 'updatedAt'])
+              )
+            )
+          );
+        allow delete: if isValidId(companyId) && isValidId(projectId) && (isCompanyOwner(companyId) || isAdmin());
+      }
+
+      match /auditLogs/{logId} {
+        allow get: if isValidId(companyId) && isValidId(logId) && (isCompanyOwner(companyId) || isAdmin());
+        allow list: if isValidId(companyId) && (isCompanyOwner(companyId) || isAdmin()) && resource.data.companyId == companyId;
+        allow create: if isValidId(companyId) && isValidId(logId)
+          && isVerified()
+          && isValidAuditLog(incoming(), companyId)
+          && (isCompanyMember(companyId) || isAdmin());
+        allow update, delete: if false;
+      }
+    }
+  }
+}

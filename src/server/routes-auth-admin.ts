@@ -11,8 +11,110 @@ import {
   getCompanySubscriptionStatus,
   type AuthedRequest,
 } from './middleware.ts';
+import firebaseConfig from '../../firebase-applet-config.json' with { type: 'json' };
 
 export const authAdminRouter = Router();
+
+const FIREBASE_CERTS_URL =
+  'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
+let cachedCerts: { certs: Record<string, string>; expiresAt: number; fetchedAt: number } | null = null;
+
+async function getFirebasePublicCerts(forceRefresh = false): Promise<Record<string, string>> {
+  const now = Date.now();
+  if (!forceRefresh && cachedCerts && now < cachedCerts.expiresAt) {
+    return cachedCerts.certs;
+  }
+  const res = await fetch(FIREBASE_CERTS_URL);
+  if (!res.ok) {
+    throw new Error(`Unable to fetch Google public certificates (${res.status})`);
+  }
+  const certs = (await res.json()) as Record<string, string>;
+  const cacheControl = res.headers.get('cache-control') || '';
+  const maxAgeMatch = cacheControl.match(/max-age=(\d+)/i);
+  const maxAgeMs = maxAgeMatch ? Number(maxAgeMatch[1]) * 1000 : 3600_000;
+  cachedCerts = {
+    certs,
+    expiresAt: now + Math.max(60_000, maxAgeMs),
+    fetchedAt: now,
+  };
+  return certs;
+}
+
+function decodeBase64UrlJson(segment: string): any {
+  const normalized = segment.replace(/-/g, '+').replace(/_/g, '/');
+  const padded = normalized + '='.repeat((4 - (normalized.length % 4)) % 4);
+  return JSON.parse(Buffer.from(padded, 'base64').toString('utf8'));
+}
+
+async function verifyFirebaseIdToken(idToken: string): Promise<{
+  sub: string;
+  email: string;
+  email_verified: boolean;
+  name?: string;
+}> {
+  const parts = idToken.split('.');
+  if (parts.length !== 3) {
+    throw new Error('Malformed Firebase ID token.');
+  }
+  const [headerB64, payloadB64, sigB64] = parts;
+  const header = decodeBase64UrlJson(headerB64);
+  const payload = decodeBase64UrlJson(payloadB64);
+
+  if (header?.alg !== 'RS256' || typeof header?.kid !== 'string') {
+    throw new Error('Unsupported Firebase token header.');
+  }
+
+  let certs = await getFirebasePublicCerts(false);
+  let certPem = certs[header.kid];
+  if (!certPem && (!cachedCerts || Date.now() - cachedCerts.fetchedAt > 60_000)) {
+    certs = await getFirebasePublicCerts(true);
+    certPem = certs[header.kid];
+  }
+  if (!certPem) {
+    throw new Error('Invalid Firebase signing key.');
+  }
+
+  const sigNorm = sigB64.replace(/-/g, '+').replace(/_/g, '/');
+  const sigPadded = sigNorm + '='.repeat((4 - (sigNorm.length % 4)) % 4);
+  const signature = Buffer.from(sigPadded, 'base64');
+
+  const verifier = crypto.createVerify('RSA-SHA256');
+  verifier.update(`${headerB64}.${payloadB64}`);
+  verifier.end();
+  if (!verifier.verify(certPem, signature)) {
+    throw new Error('Invalid Firebase token signature.');
+  }
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const projectId = firebaseConfig.projectId;
+  const expectedIssuer = `https://securetoken.google.com/${projectId}`;
+
+  if (typeof payload.exp !== 'number' || payload.exp <= nowSec) {
+    throw new Error('Firebase token has expired.');
+  }
+  if (typeof payload.iat !== 'number' || payload.iat > nowSec + 300) {
+    throw new Error('Invalid Firebase token issued-at timestamp.');
+  }
+  if (typeof payload.auth_time !== 'number' || payload.auth_time > nowSec + 300) {
+    throw new Error('Invalid Firebase authentication time.');
+  }
+  if (payload.aud !== projectId || payload.iss !== expectedIssuer) {
+    throw new Error('Firebase token audience or issuer mismatch.');
+  }
+  if (typeof payload.sub !== 'string' || payload.sub.length === 0 || payload.sub.length > 128) {
+    throw new Error('Invalid Firebase subject.');
+  }
+  if (typeof payload.email !== 'string' || !payload.email_verified) {
+    throw new Error('A verified Google email address is required.');
+  }
+
+  return {
+    sub: payload.sub,
+    email: payload.email,
+    email_verified: Boolean(payload.email_verified),
+    name: typeof payload.name === 'string' ? payload.name : undefined,
+  };
+}
 
 function getManilaToday(): string {
   return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Manila' }).format(new Date());
@@ -227,6 +329,121 @@ authAdminRouter.post('/auth/login', authRateLimit(25, 60_000), (req, res) => {
   });
 
   res.json(buildAuthResponse(user.id, membership?.company_id ?? null));
+});
+
+// Google Sign-In via verified Firebase ID token
+authAdminRouter.post('/auth/firebase', authRateLimit(25, 60_000), async (req, res) => {
+  const { idToken, planSlug = 'starter' } = req.body || {};
+  if (!idToken || typeof idToken !== 'string') {
+    return res.status(400).json({ error: 'Firebase ID token is required.' });
+  }
+
+  let claims: { sub: string; email: string; email_verified: boolean; name?: string };
+  try {
+    claims = await verifyFirebaseIdToken(idToken);
+  } catch (err: any) {
+    return res.status(401).json({ error: err?.message || 'Unable to verify Google authentication.' });
+  }
+
+  const normalizedEmail = claims.email.trim().toLowerCase();
+  const displayName = (claims.name && claims.name.trim()) ? claims.name.trim().slice(0, 150) : normalizedEmail.split('@')[0];
+  const isDefaultSuperAdmin = normalizedEmail === 'markalfonjavierto@gmail.com';
+
+  try {
+    let user = db.prepare('SELECT * FROM users WHERE email = ?').get(normalizedEmail) as any;
+
+    if (!user) {
+      db.exec('BEGIN');
+      const userRes = db.prepare(`
+        INSERT INTO users (email, password_hash, full_name, phone, email_verified, verification_token, is_super_admin)
+        VALUES (?, ?, ?, '', 1, NULL, ?)
+      `).run(
+        normalizedEmail,
+        hashPassword(crypto.randomBytes(24).toString('hex')),
+        displayName,
+        isDefaultSuperAdmin ? 1 : 0
+      );
+      const createdUserId = Number(userRes.lastInsertRowid);
+      db.exec('COMMIT');
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(createdUserId) as any;
+    } else if (!user.email_verified || (isDefaultSuperAdmin && !user.is_super_admin)) {
+      db.prepare(`
+        UPDATE users
+        SET email_verified = 1,
+            verification_token = NULL,
+            is_super_admin = CASE WHEN ? = 1 THEN 1 ELSE is_super_admin END,
+            updated_at = datetime('now')
+        WHERE id = ?
+      `).run(isDefaultSuperAdmin ? 1 : 0, user.id);
+      user = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id) as any;
+    }
+
+    let membership = db.prepare(`
+      SELECT cu.company_id, c.status as company_status
+      FROM company_users cu
+      JOIN companies c ON c.id = cu.company_id
+      WHERE cu.user_id = ? AND cu.status = 'active'
+      LIMIT 1
+    `).get(user.id) as { company_id: number; company_status: string } | undefined;
+
+    if (membership && membership.company_status === 'suspended' && !user.is_super_admin) {
+      return res.status(403).json({ error: 'This company account has been suspended by platform administration.' });
+    }
+
+    if (!membership) {
+      const plan = (db.prepare('SELECT * FROM subscription_plans WHERE slug = ?').get(String(planSlug)) as any)
+        || (db.prepare('SELECT * FROM subscription_plans ORDER BY price_php ASC LIMIT 1').get() as any);
+      const ownerRole = db.prepare('SELECT id FROM roles WHERE slug = ?').get('owner_admin') as { id: number };
+      const workspaceName = `${displayName}'s Builders`;
+
+      db.exec('BEGIN');
+      const compRes = db.prepare(`
+        INSERT INTO companies (
+          name, tin, address, city, province, phone, email, vat_registered, vat_rate,
+          default_currency, timezone, date_format, document_language, status, is_demo
+        ) VALUES (?, '', '', '', '', '', ?, 1, 12.0, 'PHP', 'Asia/Manila', 'DD/MM/YYYY', 'en', 'active', 0)
+      `).run(workspaceName, normalizedEmail);
+      const companyId = Number(compRes.lastInsertRowid);
+
+      db.prepare(`
+        INSERT INTO company_users (company_id, user_id, role_id, job_title, status, joined_at)
+        VALUES (?, ?, ?, 'Owner / Managing Director', 'active', datetime('now'))
+      `).run(companyId, user.id, ownerRole.id);
+
+      const now = new Date();
+      const trialEnd = new Date(now.getTime() + 7 * 86400000);
+      db.prepare(`
+        INSERT INTO subscriptions (company_id, plan_id, status, trial_ends_at, current_period_start, current_period_end, auto_renew)
+        VALUES (?, ?, 'trialing', ?, ?, ?, 1)
+      `).run(companyId, plan.id, trialEnd.toISOString(), now.toISOString(), trialEnd.toISOString());
+
+      db.prepare(`
+        INSERT INTO notifications (company_id, user_id, title, message, type)
+        VALUES (?, ?, '7-Day Free Trial Started', ?, 'info')
+      `).run(companyId, user.id, `Welcome to BuildTrack PH! Your 7-day free trial on the ${plan.name} plan is active.`);
+
+      db.exec('COMMIT');
+      membership = { company_id: companyId, company_status: 'active' };
+    }
+
+    logAudit({
+      companyId: membership.company_id,
+      userId: user.id,
+      userEmail: user.email,
+      action: 'GOOGLE_FIREBASE_LOGIN',
+      entityType: 'user',
+      entityId: user.id,
+      details: `Authenticated via Google Sign-In (UID: ${claims.sub})`,
+      ip: req.ip,
+    });
+
+    const payload = buildAuthResponse(user.id, membership.company_id);
+    return res.json({ ...payload, firebaseUid: claims.sub });
+  } catch (err: any) {
+    try { db.exec('ROLLBACK'); } catch {}
+    console.error('Firebase auth error:', err);
+    return res.status(500).json({ error: 'Unable to complete Google sign-in.' });
+  }
 });
 
 // Get current session profile

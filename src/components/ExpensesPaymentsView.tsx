@@ -14,7 +14,17 @@ const EXPENSE_CATEGORIES = [
   'Other Project Costs',
 ];
 
-export const ExpensesView: React.FC<{ canManage: boolean }> = ({ canManage }) => {
+interface ExpensesViewProps {
+  canManage: boolean;
+  initialOpenCreate?: boolean;
+  onInitialOpenConsumed?: () => void;
+}
+
+export const ExpensesView: React.FC<ExpensesViewProps> = ({
+  canManage,
+  initialOpenCreate,
+  onInitialOpenConsumed,
+}) => {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [projects, setProjects] = useState<Project[]>([]);
   const [loading, setLoading] = useState(true);
@@ -44,6 +54,9 @@ export const ExpensesView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
       ]);
       setExpenses(expRes.expenses);
       setProjects(projList);
+      if (projList[0]) {
+        setForm((prev) => (prev.project_id ? prev : { ...prev, project_id: String(projList[0].id) }));
+      }
     } catch (err: any) {
       setError(err.message);
     } finally {
@@ -52,6 +65,13 @@ export const ExpensesView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
   }
 
   useEffect(() => { load(); }, []);
+
+  useEffect(() => {
+    if (initialOpenCreate && canManage) {
+      openNew();
+      onInitialOpenConsumed?.();
+    }
+  }, [initialOpenCreate, canManage]);
 
   function openNew() {
     setError('');
@@ -115,14 +135,14 @@ export const ExpensesView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">Expenses</h1>
-          <p className="text-sm text-slate-500">Monitor construction materials, labor payroll, equipment rentals, and attach supplier receipts.</p>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">Expenses</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Monitor construction materials, labor payroll, equipment rentals, and attach supplier receipts.</p>
         </div>
         {canManage && (
           <button
             type="button"
             onClick={openNew}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-950 rounded-lg whitespace-nowrap"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-900 dark:bg-blue-700 hover:bg-blue-950 dark:hover:bg-blue-600 rounded-lg whitespace-nowrap transition-colors"
           >
             <Plus className="w-4 h-4" />
             <span>Record Expense</span>
@@ -131,46 +151,46 @@ export const ExpensesView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
       </div>
 
       {error && (
-        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
+        <div className="px-4 py-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 text-sm text-red-700 dark:text-red-300">{error}</div>
       )}
 
       {/* Summary & Filters */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white border border-slate-200 rounded-xl p-4">
-          <div className="text-xs text-slate-500">Filtered Total Expenses</div>
-          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 mt-1">{formatPHP(filteredTotal)}</div>
+        <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+          <div className="text-xs text-slate-500 dark:text-slate-400">Filtered Total Expenses</div>
+          <div className="font-mono tabular-nums text-xl font-bold text-slate-900 dark:text-white mt-1">{formatPHP(filteredTotal)}</div>
         </div>
-        <div className="md:col-span-2 bg-white border border-slate-200 rounded-xl p-3.5 flex flex-wrap items-center gap-3">
+        <div className="md:col-span-2 bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5 flex flex-wrap items-center gap-3">
           <div className="relative flex-1 min-w-[180px]">
-            <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+            <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
             <input
               type="text"
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               placeholder="Search ref #, description, or supplier..."
-              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+              className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
             />
           </div>
-          <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white">
+          <select value={catFilter} onChange={(e) => setCatFilter(e.target.value)} className="px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
             <option value="All">All Categories</option>
             {EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
           </select>
-          <select value={projFilter} onChange={(e) => setProjFilter(e.target.value)} className="px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white">
+          <select value={projFilter} onChange={(e) => setProjFilter(e.target.value)} className="px-3 py-2 text-xs border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
             <option value="All">All Projects</option>
             {projects.map((p) => <option key={p.id} value={p.id}>{p.project_ref}</option>)}
           </select>
         </div>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">Loading expenses...</div>
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">Loading expenses...</div>
         ) : filtered.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">No expense records found.</div>
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">No expense records found.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="text-left font-semibold px-4 py-3">Ref # & Date</th>
                   <th className="text-left font-semibold px-4 py-3">Project & Category</th>
@@ -180,41 +200,41 @@ export const ExpensesView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
                   <th className="text-right font-semibold px-4 py-3">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filtered.map((exp) => (
-                  <tr key={exp.id} className="hover:bg-slate-50/70">
+                  <tr key={exp.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <div className="font-mono text-xs font-semibold text-blue-900">{exp.expense_ref}</div>
-                      <div className="font-mono tabular-nums text-xs text-slate-500">{formatDatePH(exp.expense_date)}</div>
+                      <div className="font-mono text-xs font-semibold text-blue-900 dark:text-blue-400">{exp.expense_ref}</div>
+                      <div className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">{formatDatePH(exp.expense_date)}</div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-medium text-slate-900">{exp.project_ref} · {exp.project_title}</div>
-                      <div className="text-xs text-slate-500">{exp.category_name}</div>
+                      <div className="font-medium text-slate-900 dark:text-white">{exp.project_ref} · {exp.project_title}</div>
+                      <div className="text-xs text-slate-500 dark:text-slate-400">{exp.category_name}</div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="text-slate-900">{exp.description}</div>
-                      {exp.vendor_name && <div className="text-xs text-slate-500">Supplier: {exp.vendor_name}</div>}
+                      <div className="text-slate-900 dark:text-slate-100">{exp.description}</div>
+                      {exp.vendor_name && <div className="text-xs text-slate-500 dark:text-slate-400">Supplier: {exp.vendor_name}</div>}
                     </td>
                     <td className="px-4 py-3 text-xs">
                       {exp.receipt_doc_id ? (
                         <button
                           type="button"
                           onClick={() => downloadWithAuth(`/api/documents/${exp.receipt_doc_id}/download`, exp.receipt_filename || 'receipt')}
-                          className="inline-flex items-center gap-1 text-blue-900 hover:underline font-medium"
+                          className="inline-flex items-center gap-1 text-blue-900 dark:text-blue-400 hover:underline font-medium"
                         >
                           <Paperclip className="w-3.5 h-3.5" />
                           <span>{exp.receipt_filename}</span>
                         </button>
                       ) : (
-                        <span className="text-slate-400">None</span>
+                        <span className="text-slate-400 dark:text-slate-500">None</span>
                       )}
                     </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-slate-900 whitespace-nowrap">
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-slate-900 dark:text-white whitespace-nowrap">
                       {formatPHP(exp.amount)}
                     </td>
                     <td className="px-4 py-3 text-right whitespace-nowrap">
                       {canManage && (
-                        <button type="button" onClick={() => handleDelete(exp.id)} title="Delete Expense" className="p-1.5 text-slate-600 hover:text-red-700 rounded-md hover:bg-red-50">
+                        <button type="button" onClick={() => handleDelete(exp.id)} title="Delete Expense" className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-md hover:bg-red-50 dark:hover:bg-red-950/50">
                           <Trash2 className="w-4 h-4" />
                         </button>
                       )}
@@ -231,55 +251,60 @@ export const ExpensesView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Project *</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Project *</label>
               <select
                 required
                 value={form.project_id}
                 onChange={(e) => setForm({ ...form, project_id: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               >
                 <option value="">Select project...</option>
                 {projects.map((p) => <option key={p.id} value={p.id}>{p.project_ref} · {p.title}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Expense Category *</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Expense Category *</label>
               <select
                 value={form.category_name}
                 onChange={(e) => setForm({ ...form, category_name: e.target.value })}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               >
                 {EXPENSE_CATEGORIES.map((c) => <option key={c} value={c}>{c}</option>)}
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Expense Ref # (Auto if blank)</label>
-              <input type="text" value={form.expense_ref} onChange={(e) => setForm({ ...form, expense_ref: e.target.value })} placeholder="EXP-2026-010" className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Expense Ref # (Auto if blank)</label>
+              <input type="text" value={form.expense_ref} onChange={(e) => setForm({ ...form, expense_ref: e.target.value })} placeholder="EXP-2026-010" className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Transaction Date *</label>
-              <input type="date" required value={form.expense_date} onChange={(e) => setForm({ ...form, expense_date: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Transaction Date *</label>
+              <input type="date" required value={form.expense_date} onChange={(e) => setForm({ ...form, expense_date: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Amount (PHP) *</label>
-              <input type="number" step="0.01" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Amount (PHP) *</label>
+              <input type="number" step="0.01" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Supplier / Payee</label>
-              <input type="text" value={form.vendor_name} onChange={(e) => setForm({ ...form, vendor_name: e.target.value })} placeholder="Wilcon Depot / Hardware" className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Supplier / Payee</label>
+              <input type="text" value={form.vendor_name} onChange={(e) => setForm({ ...form, vendor_name: e.target.value })} placeholder="Wilcon Depot / Hardware" className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500" />
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Description *</label>
-              <input type="text" required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Description *</label>
+              <input type="text" required value={form.description} onChange={(e) => setForm({ ...form, description: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Attach Official Receipt / Voucher (Optional)</label>
-              <input type="file" accept=".pdf,.png,.jpg,.jpeg,.webp" onChange={(e) => setReceiptFile(e.target.files?.[0] || null)} className="w-full text-xs text-slate-600" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Attach Official Receipt / Voucher (Optional)</label>
+              <input
+                type="file"
+                accept=".pdf,.png,.jpg,.jpeg,.webp"
+                onChange={(e) => setReceiptFile(e.target.files?.[0] || null)}
+                className="w-full text-xs text-slate-600 dark:text-slate-300 file:mr-3 file:py-1.5 file:px-3 file:rounded-md file:border-0 file:text-xs file:font-semibold file:bg-slate-100 dark:file:bg-slate-800 file:text-slate-700 dark:file:text-slate-200 hover:file:bg-slate-200 dark:hover:file:bg-slate-700"
+              />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg">Cancel</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-950 rounded-lg">Save Expense</button>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg">Cancel</button>
+            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 dark:bg-blue-700 hover:bg-blue-950 dark:hover:bg-blue-600 rounded-lg">Save Expense</button>
           </div>
         </form>
       </Modal>
@@ -390,15 +415,15 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="font-display text-2xl font-bold text-slate-900">Payments Monitoring</h1>
-          <p className="text-sm text-slate-500">Track collections, remaining invoice balances, payment methods, and print official payment records.</p>
+          <h1 className="font-display text-2xl font-bold text-slate-900 dark:text-white">Payments Monitoring</h1>
+          <p className="text-sm text-slate-500 dark:text-slate-400">Track collections, remaining invoice balances, payment methods, and print official payment records.</p>
         </div>
         {canManage && (
           <button
             type="button"
             onClick={openNew}
             disabled={openInvoices.length === 0}
-            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-950 rounded-lg whitespace-nowrap disabled:opacity-50"
+            className="inline-flex items-center gap-2 px-4 py-2 text-xs font-semibold text-white bg-blue-900 dark:bg-blue-700 hover:bg-blue-950 dark:hover:bg-blue-600 rounded-lg whitespace-nowrap disabled:opacity-50 transition-colors"
           >
             <Plus className="w-4 h-4" />
             <span>Record Payment</span>
@@ -407,27 +432,27 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
       </div>
 
       {error && (
-        <div className="px-4 py-3 rounded-lg bg-red-50 border border-red-200 text-sm text-red-700">{error}</div>
+        <div className="px-4 py-3 rounded-lg bg-red-50 dark:bg-red-950/50 border border-red-200 dark:border-red-800/70 text-sm text-red-700 dark:text-red-300">{error}</div>
       )}
 
       {/* Open Invoice Receivables Summary */}
-      <div className="bg-white border border-slate-200 rounded-xl p-4">
-        <h2 className="font-display text-sm font-bold text-slate-900 mb-3">Open Receivables Status ({openInvoices.length})</h2>
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-4">
+        <h2 className="font-display text-sm font-bold text-slate-900 dark:text-white mb-3">Open Receivables Status ({openInvoices.length})</h2>
         {openInvoices.length === 0 ? (
-          <p className="text-xs text-slate-500">All issued invoices are fully paid.</p>
+          <p className="text-xs text-slate-500 dark:text-slate-400">All issued invoices are fully paid.</p>
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {openInvoices.map((inv) => {
               const rem = Math.max(0, Number(inv.total_amount) - Number(inv.amount_paid));
               return (
-                <div key={inv.id} className="border border-slate-200 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
+                <div key={inv.id} className="border border-slate-200 dark:border-slate-800 bg-slate-50/50 dark:bg-slate-950/40 rounded-lg p-3 text-xs flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <div className="font-mono font-bold text-blue-900">{inv.invoice_no}</div>
-                    <div className="font-medium text-slate-900 truncate">{inv.client_name}</div>
-                    <div className="text-slate-500">Due {formatDatePH(inv.due_date)}</div>
+                    <div className="font-mono font-bold text-blue-900 dark:text-blue-400">{inv.invoice_no}</div>
+                    <div className="font-medium text-slate-900 dark:text-white truncate">{inv.client_name}</div>
+                    <div className="text-slate-500 dark:text-slate-400">Due {formatDatePH(inv.due_date)}</div>
                   </div>
                   <div className="text-right shrink-0">
-                    <div className="font-mono tabular-nums font-bold text-slate-900">{formatPHP(rem)}</div>
+                    <div className="font-mono tabular-nums font-bold text-slate-900 dark:text-white">{formatPHP(rem)}</div>
                     <div className={statusTextClass(inv.status)}>{inv.status}</div>
                   </div>
                 </div>
@@ -437,28 +462,28 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
         )}
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl p-3.5">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl p-3.5">
         <div className="relative">
-          <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-4 h-4 text-slate-400 dark:text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Search payment #, invoice #, client, method, or bank reference..."
-            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 rounded-lg"
+            className="w-full pl-9 pr-3 py-2 text-sm border border-slate-200 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500"
           />
         </div>
       </div>
 
-      <div className="bg-white border border-slate-200 rounded-xl overflow-hidden">
+      <div className="bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 rounded-xl overflow-hidden">
         {loading ? (
-          <div className="p-8 text-center text-sm text-slate-500">Loading payment history...</div>
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">Loading payment history...</div>
         ) : filtered.length === 0 ? (
-          <div className="p-8 text-center text-sm text-slate-500">No payments recorded yet.</div>
+          <div className="p-8 text-center text-sm text-slate-500 dark:text-slate-400">No payments recorded yet.</div>
         ) : (
           <div className="overflow-x-auto">
             <table className="w-full text-sm">
-              <thead className="bg-slate-50 border-b border-slate-200 text-xs text-slate-500">
+              <thead className="bg-slate-50 dark:bg-slate-800/60 border-b border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
                 <tr>
                   <th className="text-left font-semibold px-4 py-3">Payment # & Date</th>
                   <th className="text-left font-semibold px-4 py-3">Invoice & Client</th>
@@ -468,22 +493,22 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
                   <th className="text-right font-semibold px-4 py-3">Actions</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-slate-100">
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {filtered.map((p) => (
-                  <tr key={p.id} className="hover:bg-slate-50/70">
+                  <tr key={p.id} className="hover:bg-slate-50/70 dark:hover:bg-slate-800/40">
                     <td className="px-4 py-3 whitespace-nowrap">
-                      <div className="font-mono text-xs font-semibold text-blue-900">{p.payment_no}</div>
-                      <div className="font-mono tabular-nums text-xs text-slate-500">{formatDatePH(p.payment_date)}</div>
+                      <div className="font-mono text-xs font-semibold text-blue-900 dark:text-blue-400">{p.payment_no}</div>
+                      <div className="font-mono tabular-nums text-xs text-slate-500 dark:text-slate-400">{formatDatePH(p.payment_date)}</div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="font-semibold text-slate-900">{p.client_name}</div>
-                      <div className="text-xs font-mono text-slate-500">{p.invoice_no} {p.project_ref ? `· ${p.project_ref}` : ''}</div>
+                      <div className="font-semibold text-slate-900 dark:text-white">{p.client_name}</div>
+                      <div className="text-xs font-mono text-slate-500 dark:text-slate-400">{p.invoice_no} {p.project_ref ? `· ${p.project_ref}` : ''}</div>
                     </td>
                     <td className="px-4 py-3">
-                      <div className="text-slate-900">{p.payment_method}</div>
-                      <div className="text-xs font-mono text-slate-500">{p.reference_no || '-'}</div>
+                      <div className="text-slate-900 dark:text-slate-100">{p.payment_method}</div>
+                      <div className="text-xs font-mono text-slate-500 dark:text-slate-400">{p.reference_no || '-'}</div>
                     </td>
-                    <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-emerald-700 whitespace-nowrap">
+                    <td className="px-4 py-3 text-right font-mono tabular-nums font-bold text-emerald-700 dark:text-emerald-400 whitespace-nowrap">
                       {formatPHP(p.amount)}
                     </td>
                     <td className={`px-4 py-3 text-xs whitespace-nowrap ${statusTextClass(p.invoice_status || '')}`}>
@@ -495,7 +520,7 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
                           type="button"
                           onClick={() => downloadWithAuth(`/api/payments/${p.id}/pdf`, `${p.payment_no}.pdf`)}
                           title="Download Official Payment Record PDF"
-                          className="p-1.5 text-slate-600 hover:text-blue-900 rounded-md hover:bg-slate-100"
+                          className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-blue-900 dark:hover:text-blue-400 rounded-md hover:bg-slate-100 dark:hover:bg-slate-800"
                         >
                           <Download className="w-4 h-4" />
                         </button>
@@ -504,7 +529,7 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
                             type="button"
                             onClick={() => handleDelete(p.id)}
                             title="Delete Payment"
-                            className="p-1.5 text-slate-600 hover:text-red-700 rounded-md hover:bg-red-50"
+                            className="p-1.5 text-slate-600 dark:text-slate-400 hover:text-red-700 dark:hover:text-red-400 rounded-md hover:bg-red-50 dark:hover:bg-red-950/50"
                           >
                             <Trash2 className="w-4 h-4" />
                           </button>
@@ -523,12 +548,12 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
         <form onSubmit={handleSubmit} className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Invoice *</label>
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Invoice *</label>
               <select
                 required
                 value={form.invoice_id}
                 onChange={(e) => handleInvoiceSelect(e.target.value)}
-                className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white"
+                className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100"
               >
                 <option value="">Select open invoice...</option>
                 {openInvoices.map((inv) => {
@@ -542,20 +567,20 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
               </select>
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Payment # (Auto if blank)</label>
-              <input type="text" value={form.payment_no} onChange={(e) => setForm({ ...form, payment_no: e.target.value })} placeholder="PAY-2026-005" className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment # (Auto if blank)</label>
+              <input type="text" value={form.payment_no} onChange={(e) => setForm({ ...form, payment_no: e.target.value })} placeholder="PAY-2026-005" className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Date *</label>
-              <input type="date" required value={form.payment_date} onChange={(e) => setForm({ ...form, payment_date: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Date *</label>
+              <input type="date" required value={form.payment_date} onChange={(e) => setForm({ ...form, payment_date: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Amount Paid (PHP) *</label>
-              <input type="number" step="0.01" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Amount Paid (PHP) *</label>
+              <input type="number" step="0.01" required value={form.amount} onChange={(e) => setForm({ ...form, amount: e.target.value })} className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
             </div>
             <div>
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Payment Method *</label>
-              <select value={form.payment_method} onChange={(e) => setForm({ ...form, payment_method: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg bg-white">
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Payment Method *</label>
+              <select value={form.payment_method} onChange={(e) => setForm({ ...form, payment_method: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100">
                 <option value="Bank Transfer">Bank Transfer</option>
                 <option value="Check">Check</option>
                 <option value="Cash">Cash</option>
@@ -564,17 +589,17 @@ export const PaymentsView: React.FC<{ canManage: boolean }> = ({ canManage }) =>
               </select>
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Bank / Check / Transaction Reference #</label>
-              <input type="text" value={form.reference_no} onChange={(e) => setForm({ ...form, reference_no: e.target.value })} placeholder="BPI-12345678 / Check #004921" className="w-full px-3 py-2 text-sm font-mono border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Bank / Check / Transaction Reference #</label>
+              <input type="text" value={form.reference_no} onChange={(e) => setForm({ ...form, reference_no: e.target.value })} placeholder="BPI-12345678 / Check #004921" className="w-full px-3 py-2 text-sm font-mono border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100 placeholder:text-slate-400 dark:placeholder:text-slate-500" />
             </div>
             <div className="sm:col-span-2">
-              <label className="block text-xs font-semibold text-slate-700 mb-1">Notes</label>
-              <input type="text" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 rounded-lg" />
+              <label className="block text-xs font-semibold text-slate-700 dark:text-slate-300 mb-1">Notes</label>
+              <input type="text" value={form.notes} onChange={(e) => setForm({ ...form, notes: e.target.value })} className="w-full px-3 py-2 text-sm border border-slate-300 dark:border-slate-700 rounded-lg bg-white dark:bg-slate-950 text-slate-900 dark:text-slate-100" />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
-            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 bg-white border border-slate-300 rounded-lg">Cancel</button>
-            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 hover:bg-blue-950 rounded-lg">Post Payment</button>
+          <div className="flex justify-end gap-2 pt-3 border-t border-slate-100 dark:border-slate-800">
+            <button type="button" onClick={() => setModalOpen(false)} className="px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 bg-white dark:bg-slate-800 border border-slate-300 dark:border-slate-700 hover:bg-slate-50 dark:hover:bg-slate-700 rounded-lg">Cancel</button>
+            <button type="submit" className="px-4 py-2 text-xs font-semibold text-white bg-blue-900 dark:bg-blue-700 hover:bg-blue-950 dark:hover:bg-blue-600 rounded-lg">Post Payment</button>
           </div>
         </form>
       </Modal>

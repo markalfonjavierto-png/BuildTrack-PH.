@@ -206,6 +206,35 @@ businessRouter.get('/dashboard', requireAuth, requirePermission('dashboard.view'
     .sort((a, b) => a.dueDate.localeCompare(b.dueDate))
     .slice(0, 8);
 
+  const rawAuditRows = db.prepare(`
+    SELECT a.id, a.action, a.entity_type, a.entity_id, a.details, a.user_email, a.created_at,
+           COALESCE(NULLIF(u.full_name, ''), NULLIF(a.user_email, ''), 'System') as actor_name
+    FROM audit_logs a
+    LEFT JOIN users u ON u.id = a.user_id
+    WHERE a.company_id = ?
+      AND a.action NOT IN ('LOGIN', 'GOOGLE_FIREBASE_LOGIN')
+    ORDER BY a.id DESC
+    LIMIT 20
+  `).all(cid) as any[];
+
+  const recentActivities = rawAuditRows.map((row) => {
+    const meta = mapAuditActivityMeta(row.action, row.entity_type);
+    return {
+      id: row.id,
+      action: row.action,
+      entityType: row.entity_type,
+      entityId: row.entity_id,
+      category: meta.category,
+      title: meta.title,
+      entityLabel: meta.entityLabel,
+      details: row.details || '',
+      actorName: row.actor_name,
+      actorEmail: row.user_email || '',
+      section: meta.section,
+      createdAt: row.created_at,
+    };
+  });
+
   const subscription = getCompanySubscriptionStatus(cid);
 
   res.json({
@@ -223,9 +252,65 @@ businessRouter.get('/dashboard', requireAuth, requirePermission('dashboard.view'
     projectPerformance,
     recentTransactions,
     upcomingDeadlines,
+    recentActivities,
     subscription,
   });
 });
+
+function mapAuditActivityMeta(action: string, entityType: string): {
+  title: string;
+  entityLabel: string;
+  category: 'projects' | 'billing' | 'expenses' | 'team';
+  section: string;
+} {
+  switch (action) {
+    case 'CREATE_PROJECT':
+      return { title: 'Created project', entityLabel: 'Project', category: 'projects', section: 'projects' };
+    case 'UPDATE_PROJECT':
+      return { title: 'Updated project', entityLabel: 'Project', category: 'projects', section: 'projects' };
+    case 'CREATE_MILESTONE':
+      return { title: 'Added project milestone', entityLabel: 'Milestone', category: 'projects', section: 'progress' };
+    case 'UPDATE_MILESTONE':
+      return { title: 'Updated milestone status', entityLabel: 'Milestone', category: 'projects', section: 'progress' };
+    case 'LOG_PROGRESS':
+      return { title: 'Logged progress report', entityLabel: 'Progress', category: 'projects', section: 'progress' };
+    case 'LOG_ACTIVITY':
+      return { title: 'Recorded site activity', entityLabel: 'Site Log', category: 'projects', section: 'progress' };
+    case 'UPLOAD_DOCUMENT':
+      return { title: 'Uploaded document', entityLabel: 'Document', category: 'projects', section: 'documents' };
+    case 'CREATE_CLIENT':
+      return { title: 'Registered client', entityLabel: 'Client', category: 'projects', section: 'clients' };
+    case 'CREATE_QUOTATION':
+      return { title: 'Created quotation', entityLabel: 'Quotation', category: 'billing', section: 'quotations' };
+    case 'UPDATE_QUOTATION':
+      return { title: 'Updated quotation', entityLabel: 'Quotation', category: 'billing', section: 'quotations' };
+    case 'CREATE_INVOICE':
+      return { title: 'Generated invoice', entityLabel: 'Invoice', category: 'billing', section: 'invoices' };
+    case 'RECORD_PAYMENT':
+      return { title: 'Recorded payment', entityLabel: 'Payment', category: 'billing', section: 'payments' };
+    case 'CREATE_EXPENSE':
+      return { title: 'Logged expense', entityLabel: 'Expense', category: 'expenses', section: 'expenses' };
+    case 'UPDATE_EXPENSE':
+      return { title: 'Updated expense', entityLabel: 'Expense', category: 'expenses', section: 'expenses' };
+    case 'ADD_TEAM_MEMBER':
+      return { title: 'Added team member', entityLabel: 'Team', category: 'team', section: 'settings' };
+    case 'UPDATE_COMPANY':
+      return { title: 'Updated company settings', entityLabel: 'Settings', category: 'team', section: 'settings' };
+    case 'CHANGE_SUBSCRIPTION':
+      return { title: 'Updated subscription plan', entityLabel: 'Subscription', category: 'team', section: 'subscription' };
+    case 'REGISTER_COMPANY':
+      return { title: 'Created company workspace', entityLabel: 'Workspace', category: 'team', section: 'settings' };
+    case 'SEED_DEMO':
+      return { title: 'Initialized workspace', entityLabel: 'Workspace', category: 'team', section: 'dashboard' };
+    default:
+      return {
+        title: action.replace(/_/g, ' ').toLowerCase().replace(/^\w/, (c) => c.toUpperCase()),
+        entityLabel: entityType ? entityType.charAt(0).toUpperCase() + entityType.slice(1) : 'System',
+        category: 'team',
+        section: 'dashboard',
+      };
+  }
+}
 
 // =========================
 // CLIENTS
@@ -314,8 +399,26 @@ businessRouter.get('/projects', requireAuth, requirePermission('projects.view'),
     LEFT JOIN clients c ON c.id = p.client_id
     WHERE p.company_id = ?
     ORDER BY p.id DESC
-  `).all(cid);
-  res.json(projects);
+  `).all(cid) as any[];
+
+  const allMilestones = db.prepare(`
+    SELECT * FROM project_milestones
+    WHERE company_id = ?
+    ORDER BY COALESCE(NULLIF(start_date, ''), due_date) ASC, due_date ASC, id ASC
+  `).all(cid) as any[];
+  const msByProject = new Map<number, any[]>();
+  for (const ms of allMilestones) {
+    const arr = msByProject.get(ms.project_id) || [];
+    arr.push(ms);
+    msByProject.set(ms.project_id, arr);
+  }
+
+  res.json(
+    projects.map((p) => ({
+      ...p,
+      milestones: msByProject.get(p.id) || [],
+    }))
+  );
 });
 
 businessRouter.get('/projects/:id', requireAuth, requirePermission('projects.view'), (req: AuthedRequest, res) => {
@@ -327,7 +430,11 @@ businessRouter.get('/projects/:id', requireAuth, requirePermission('projects.vie
     WHERE p.id = ? AND p.company_id = ?
   `).get(id, cid);
   if (!project) return res.status(404).json({ error: 'Project not found' });
-  const milestones = db.prepare('SELECT * FROM project_milestones WHERE project_id = ? AND company_id = ? ORDER BY due_date ASC').all(id, cid);
+  const milestones = db.prepare(`
+    SELECT * FROM project_milestones
+    WHERE project_id = ? AND company_id = ?
+    ORDER BY COALESCE(NULLIF(start_date, ''), due_date) ASC, due_date ASC, id ASC
+  `).all(id, cid);
   const documents = db.prepare('SELECT * FROM documents WHERE project_id = ? AND company_id = ? ORDER BY id DESC').all(id, cid);
   const expenses = db.prepare('SELECT * FROM expenses WHERE project_id = ? AND company_id = ? ORDER BY expense_date DESC').all(id, cid);
   const invoices = db.prepare('SELECT * FROM invoices WHERE project_id = ? AND company_id = ? ORDER BY issue_date DESC').all(id, cid);
@@ -361,6 +468,13 @@ businessRouter.post('/projects', requireAuth, requirePermission('projects.manage
   const client = db.prepare('SELECT id FROM clients WHERE id = ? AND company_id = ?').get(Number(b.client_id), cid);
   if (!client) return res.status(400).json({ error: 'Invalid client selected.' });
 
+  let dependsOnProjectId: number | null = null;
+  if (b.depends_on_project_id) {
+    const depProj = db.prepare('SELECT id FROM projects WHERE id = ? AND company_id = ?').get(Number(b.depends_on_project_id), cid) as { id: number } | undefined;
+    if (!depProj) return res.status(400).json({ error: 'Invalid predecessor project selected.' });
+    dependsOnProjectId = depProj.id;
+  }
+
   const ref = b.project_ref ? String(b.project_ref).trim() : generateNextCode('projects', 'project_ref', 'PRJ', cid);
   const dup = db.prepare('SELECT id FROM projects WHERE company_id = ? AND project_ref = ?').get(cid, ref);
   if (dup) return res.status(409).json({ error: `Project reference ${ref} already exists.` });
@@ -368,17 +482,25 @@ businessRouter.post('/projects', requireAuth, requirePermission('projects.manage
   const r = db.prepare(`
     INSERT INTO projects (
       company_id, client_id, project_ref, title, location, description, contract_amount,
-      start_date, target_completion_date, project_manager_name, status, completion_pct
-    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+      start_date, target_completion_date, project_manager_name, status, completion_pct, depends_on_project_id
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
   `).run(
     cid, Number(b.client_id), ref, String(b.title).trim(), String(b.location || ''),
     String(b.description || ''), Number(b.contract_amount || 0),
     String(b.start_date), String(b.target_completion_date),
     String(b.project_manager_name || req.auth!.fullName),
-    status, Number(b.completion_pct || 0)
+    status, Number(b.completion_pct || 0), dependsOnProjectId
   );
-  const created = db.prepare('SELECT * FROM projects WHERE id = ?').get(Number(r.lastInsertRowid));
-  logAudit({ companyId: cid, userId: req.auth!.userId, userEmail: req.auth!.email, action: 'CREATE_PROJECT', entityType: 'project', entityId: Number(r.lastInsertRowid), details: ref });
+  const created = db.prepare('SELECT * FROM projects WHERE id = ?').get(Number(r.lastInsertRowid)) as any;
+  logAudit({
+    companyId: cid,
+    userId: req.auth!.userId,
+    userEmail: req.auth!.email,
+    action: 'CREATE_PROJECT',
+    entityType: 'project',
+    entityId: Number(r.lastInsertRowid),
+    details: `${ref} · ${created.title}`,
+  });
   res.status(201).json(created);
 });
 
@@ -389,11 +511,24 @@ businessRouter.put('/projects/:id', requireAuth, requirePermission('projects.man
   if (!existing) return res.status(404).json({ error: 'Project not found' });
 
   const b = req.body || {};
+  let dependsOnProjectId: number | null = existing.depends_on_project_id ?? null;
+  if (b.depends_on_project_id !== undefined) {
+    if (!b.depends_on_project_id) {
+      dependsOnProjectId = null;
+    } else {
+      const depId = Number(b.depends_on_project_id);
+      if (depId === id) return res.status(400).json({ error: 'A project cannot depend on itself.' });
+      const depProj = db.prepare('SELECT id FROM projects WHERE id = ? AND company_id = ?').get(depId, cid) as { id: number } | undefined;
+      if (!depProj) return res.status(400).json({ error: 'Invalid predecessor project selected.' });
+      dependsOnProjectId = depProj.id;
+    }
+  }
+
   db.prepare(`
     UPDATE projects SET
       client_id = ?, title = ?, location = ?, description = ?, contract_amount = ?,
       start_date = ?, target_completion_date = ?, project_manager_name = ?,
-      status = ?, completion_pct = ?, updated_at = datetime('now')
+      status = ?, completion_pct = ?, depends_on_project_id = ?, updated_at = datetime('now')
     WHERE id = ? AND company_id = ?
   `).run(
     b.client_id ? Number(b.client_id) : existing.client_id,
@@ -406,9 +541,20 @@ businessRouter.put('/projects/:id', requireAuth, requirePermission('projects.man
     String(b.project_manager_name ?? existing.project_manager_name),
     String(b.status || existing.status),
     b.completion_pct !== undefined ? Number(b.completion_pct) : existing.completion_pct,
+    dependsOnProjectId,
     id, cid
   );
-  res.json(db.prepare('SELECT * FROM projects WHERE id = ?').get(id));
+  const updatedProject = db.prepare('SELECT * FROM projects WHERE id = ?').get(id) as any;
+  logAudit({
+    companyId: cid,
+    userId: req.auth!.userId,
+    userEmail: req.auth!.email,
+    action: 'UPDATE_PROJECT',
+    entityType: 'project',
+    entityId: id,
+    details: `${updatedProject.project_ref} · ${updatedProject.status} (${updatedProject.completion_pct}%)`,
+  });
+  res.json(updatedProject);
 });
 
 businessRouter.delete('/projects/:id', requireAuth, requirePermission('projects.manage'), (req: AuthedRequest, res) => {
@@ -422,15 +568,39 @@ businessRouter.delete('/projects/:id', requireAuth, requirePermission('projects.
 businessRouter.post('/projects/:id/milestones', requireAuth, requirePermission('progress.manage'), (req: AuthedRequest, res) => {
   const cid = req.auth!.companyId!;
   const projectId = Number(req.params.id);
-  const proj = db.prepare('SELECT id FROM projects WHERE id = ? AND company_id = ?').get(projectId, cid);
+  const proj = db.prepare('SELECT id, start_date FROM projects WHERE id = ? AND company_id = ?').get(projectId, cid) as { id: number; start_date: string } | undefined;
   if (!proj) return res.status(404).json({ error: 'Project not found' });
 
   const b = req.body || {};
   if (!b.title || !b.due_date) return res.status(400).json({ error: 'Milestone title and due date are required.' });
+
+  let dependsOnId: number | null = null;
+  let inferredStart = String(b.start_date || '');
+  if (b.depends_on_milestone_id) {
+    const depMs = db.prepare('SELECT id, due_date FROM project_milestones WHERE id = ? AND project_id = ? AND company_id = ?')
+      .get(Number(b.depends_on_milestone_id), projectId, cid) as { id: number; due_date: string } | undefined;
+    if (!depMs) return res.status(400).json({ error: 'Invalid predecessor milestone selected.' });
+    dependsOnId = depMs.id;
+    if (!inferredStart) inferredStart = depMs.due_date;
+  }
+  if (!inferredStart) inferredStart = proj.start_date || String(b.due_date);
+
   const r = db.prepare(`
-    INSERT INTO project_milestones (company_id, project_id, title, description, due_date, weight_pct, status)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(cid, projectId, String(b.title), String(b.description || ''), String(b.due_date), Number(b.weight_pct || 0), String(b.status || 'Pending'));
+    INSERT INTO project_milestones (company_id, project_id, title, description, start_date, due_date, weight_pct, status, depends_on_milestone_id)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+  `).run(
+    cid, projectId, String(b.title), String(b.description || ''), inferredStart,
+    String(b.due_date), Number(b.weight_pct || 0), String(b.status || 'Pending'), dependsOnId
+  );
+  logAudit({
+    companyId: cid,
+    userId: req.auth!.userId,
+    userEmail: req.auth!.email,
+    action: 'CREATE_MILESTONE',
+    entityType: 'milestone',
+    entityId: Number(r.lastInsertRowid),
+    details: String(b.title),
+  });
   res.status(201).json(db.prepare('SELECT * FROM project_milestones WHERE id = ?').get(Number(r.lastInsertRowid)));
 });
 
@@ -439,11 +609,58 @@ businessRouter.put('/milestones/:id', requireAuth, requirePermission('progress.m
   const id = Number(req.params.id);
   const ms = db.prepare('SELECT * FROM project_milestones WHERE id = ? AND company_id = ?').get(id, cid) as any;
   if (!ms) return res.status(404).json({ error: 'Milestone not found' });
-  const status = String(req.body?.status || ms.status);
-  const completedAt = status === 'Completed' ? getManilaToday() : null;
-  db.prepare('UPDATE project_milestones SET status = ?, completed_at = ? WHERE id = ? AND company_id = ?')
-    .run(status, completedAt, id, cid);
+
+  const b = req.body || {};
+  const status = String(b.status || ms.status);
+  const completedAt = status === 'Completed' ? (ms.completed_at || getManilaToday()) : null;
+  let dependsOnId: number | null = ms.depends_on_milestone_id ?? null;
+  if (b.depends_on_milestone_id !== undefined) {
+    if (!b.depends_on_milestone_id) {
+      dependsOnId = null;
+    } else {
+      const depId = Number(b.depends_on_milestone_id);
+      if (depId === id) return res.status(400).json({ error: 'A milestone cannot depend on itself.' });
+      const depMs = db.prepare('SELECT id FROM project_milestones WHERE id = ? AND project_id = ? AND company_id = ?')
+        .get(depId, ms.project_id, cid) as { id: number } | undefined;
+      if (!depMs) return res.status(400).json({ error: 'Invalid predecessor milestone selected.' });
+      dependsOnId = depMs.id;
+    }
+  }
+
+  db.prepare(`
+    UPDATE project_milestones
+    SET title = ?, description = ?, start_date = ?, due_date = ?, weight_pct = ?, status = ?, depends_on_milestone_id = ?, completed_at = ?
+    WHERE id = ? AND company_id = ?
+  `).run(
+    String(b.title || ms.title),
+    String(b.description ?? ms.description),
+    String(b.start_date !== undefined ? b.start_date : (ms.start_date || '')),
+    String(b.due_date || ms.due_date),
+    b.weight_pct !== undefined ? Number(b.weight_pct) : ms.weight_pct,
+    status,
+    dependsOnId,
+    completedAt,
+    id,
+    cid
+  );
+  logAudit({
+    companyId: cid,
+    userId: req.auth!.userId,
+    userEmail: req.auth!.email,
+    action: 'UPDATE_MILESTONE',
+    entityType: 'milestone',
+    entityId: id,
+    details: `${String(b.title || ms.title)} → ${status}`,
+  });
   res.json(db.prepare('SELECT * FROM project_milestones WHERE id = ?').get(id));
+});
+
+businessRouter.delete('/milestones/:id', requireAuth, requirePermission('progress.manage'), (req: AuthedRequest, res) => {
+  const cid = req.auth!.companyId!;
+  const id = Number(req.params.id);
+  const r = db.prepare('DELETE FROM project_milestones WHERE id = ? AND company_id = ?').run(id, cid);
+  if (r.changes === 0) return res.status(404).json({ error: 'Milestone not found' });
+  res.json({ ok: true });
 });
 
 // =========================
@@ -532,7 +749,7 @@ businessRouter.post('/quotations', requireAuth, requirePermission('quotations.ma
       insertItem.run(qId, it.item_type, it.description, it.unit, it.quantity, it.unit_price, it.line_total, it.sort_order);
     }
     db.exec('COMMIT');
-    logAudit({ companyId: cid, userId: req.auth!.userId, userEmail: req.auth!.email, action: 'CREATE_QUOTATION', entityType: 'quotation', entityId: qId, details: qNo });
+    logAudit({ companyId: cid, userId: req.auth!.userId, userEmail: req.auth!.email, action: 'CREATE_QUOTATION', entityType: 'quotation', entityId: qId, details: `${qNo} · ${String(b.title)}` });
     res.status(201).json({ ...db.prepare('SELECT * FROM quotations WHERE id = ?').get(qId), items });
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch {}
@@ -550,6 +767,7 @@ businessRouter.put('/quotations/:id', requireAuth, requirePermission('quotations
   if (b.status && !b.items) {
     db.prepare('UPDATE quotations SET status = ?, updated_at = datetime(\'now\') WHERE id = ? AND company_id = ?')
       .run(String(b.status), id, cid);
+    logAudit({ companyId: cid, userId: req.auth!.userId, userEmail: req.auth!.email, action: 'UPDATE_QUOTATION', entityType: 'quotation', entityId: id, details: `${existing.quotation_no} → ${String(b.status)}` });
     return res.json(db.prepare('SELECT * FROM quotations WHERE id = ?').get(id));
   }
 
@@ -731,7 +949,15 @@ businessRouter.post('/invoices', requireAuth, requirePermission('invoices.manage
     }
 
     db.exec('COMMIT');
-    logAudit({ companyId: cid, userId: req.auth!.userId, userEmail: req.auth!.email, action: 'CREATE_INVOICE', entityType: 'invoice', entityId: invId, details: invNo });
+    logAudit({
+      companyId: cid,
+      userId: req.auth!.userId,
+      userEmail: req.auth!.email,
+      action: 'CREATE_INVOICE',
+      entityType: 'invoice',
+      entityId: invId,
+      details: `${invNo} · ${String(b.billing_type || 'Progress Billing')} (₱${totalAmount.toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+    });
     res.status(201).json({ ...db.prepare('SELECT * FROM invoices WHERE id = ?').get(invId), items });
   } catch (err) {
     try { db.exec('ROLLBACK'); } catch {}
@@ -815,7 +1041,15 @@ businessRouter.post('/expenses', requireAuth, requirePermission('expenses.manage
     String(b.vendor_name || ''), Number(b.amount), String(b.expense_date),
     receiptDocId, receiptFilename, req.auth!.fullName
   );
-  logAudit({ companyId: cid, userId: req.auth!.userId, userEmail: req.auth!.email, action: 'CREATE_EXPENSE', entityType: 'expense', entityId: Number(r.lastInsertRowid), details: `${ref} ₱${b.amount}` });
+  logAudit({
+    companyId: cid,
+    userId: req.auth!.userId,
+    userEmail: req.auth!.email,
+    action: 'CREATE_EXPENSE',
+    entityType: 'expense',
+    entityId: Number(r.lastInsertRowid),
+    details: `${ref} · ${String(b.category_name)} (₱${Number(b.amount).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })})`,
+  });
   res.status(201).json(db.prepare('SELECT * FROM expenses WHERE id = ?').get(Number(r.lastInsertRowid)));
 });
 
@@ -837,6 +1071,15 @@ businessRouter.put('/expenses/:id', requireAuth, requirePermission('expenses.man
     String(b.expense_date || existing.expense_date),
     id, cid
   );
+  logAudit({
+    companyId: cid,
+    userId: req.auth!.userId,
+    userEmail: req.auth!.email,
+    action: 'UPDATE_EXPENSE',
+    entityType: 'expense',
+    entityId: id,
+    details: `${existing.expense_ref} · ${String(b.category_name || existing.category_name)}`,
+  });
   res.json(db.prepare('SELECT * FROM expenses WHERE id = ?').get(id));
 });
 
@@ -1031,6 +1274,15 @@ businessRouter.post('/progress', requireAuth, requirePermission('progress.manage
     `).run(pct, pct, Number(b.project_id), cid);
     db.exec('COMMIT');
 
+    logAudit({
+      companyId: cid,
+      userId: req.auth!.userId,
+      userEmail: req.auth!.email,
+      action: 'LOG_PROGRESS',
+      entityType: 'progress',
+      entityId: Number(r.lastInsertRowid),
+      details: `${reportNo} · ${pct}% completion`,
+    });
     res.status(201).json(db.prepare('SELECT * FROM project_progress WHERE id = ?').get(Number(r.lastInsertRowid)));
   } catch {
     try { db.exec('ROLLBACK'); } catch {}
@@ -1067,6 +1319,15 @@ businessRouter.post('/activities', requireAuth, requirePermission('progress.mana
     String(b.title), String(b.description || ''), String(b.status || 'On Track'),
     String(b.delay_reason || ''), photoDocId
   );
+  logAudit({
+    companyId: cid,
+    userId: req.auth!.userId,
+    userEmail: req.auth!.email,
+    action: 'LOG_ACTIVITY',
+    entityType: 'activity',
+    entityId: Number(r.lastInsertRowid),
+    details: `${String(b.title)} (${String(b.status || 'On Track')})`,
+  });
   res.status(201).json(db.prepare('SELECT * FROM project_activities WHERE id = ?').get(Number(r.lastInsertRowid)));
 });
 

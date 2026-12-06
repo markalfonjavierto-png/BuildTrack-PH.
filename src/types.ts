@@ -13,6 +13,8 @@ export type NavSection =
   | 'settings'
   | 'admin';
 
+export type DashboardQuickAction = 'create_project' | 'log_expense' | 'create_invoice';
+
 export interface UserProfile {
   id: number;
   email: string;
@@ -96,6 +98,19 @@ export interface Client {
   outstanding_balance?: number;
 }
 
+export interface ProjectMilestone {
+  id: number;
+  project_id: number;
+  title: string;
+  description: string;
+  start_date: string;
+  due_date: string;
+  weight_pct: number;
+  status: 'Pending' | 'In Progress' | 'Completed' | 'Delayed';
+  depends_on_milestone_id: number | null;
+  completed_at: string | null;
+}
+
 export interface Project {
   id: number;
   company_id: number;
@@ -112,6 +127,8 @@ export interface Project {
   project_manager_name: string;
   status: 'Planning' | 'Ongoing' | 'On Hold' | 'Completed' | 'Cancelled';
   completion_pct: number;
+  depends_on_project_id?: number | null;
+  milestones?: ProjectMilestone[];
   total_expenses?: number;
   total_collected?: number;
   total_billed?: number;
@@ -227,3 +244,19 @@ export interface Payment {
   received_by: string;
   notes: string;
 }
+
+export interface DashboardActivity {
+  id: number;
+  action: string;
+  entityType: string;
+  entityId: string;
+  category: 'projects' | 'billing' | 'expenses' | 'team';
+  title: string;
+  entityLabel: string;
+  details: string;
+  actorName: string;
+  actorEmail: string;
+  section: NavSection;
+  createdAt: string;
+}
+

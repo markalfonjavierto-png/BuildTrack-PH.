@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
+import { signOut } from 'firebase/auth';
+import { auth } from './lib/firebase.ts';
 import { setAuthToken, apiRequest } from './lib/api.ts';
-import type { Company, NavSection, SubscriptionStatus, UserProfile } from './types.ts';
+import type { Company, DashboardQuickAction, NavSection, SubscriptionStatus, UserProfile } from './types.ts';
 import { AuthScreen } from './components/AuthScreen.tsx';
 import { AppShell } from './components/AppShell.tsx';
 import { DashboardView } from './components/DashboardView.tsx';
@@ -18,6 +20,7 @@ export default function App() {
   const [company, setCompany] = useState<Company | null>(null);
   const [subscription, setSubscription] = useState<SubscriptionStatus | null>(null);
   const [activeSection, setActiveSection] = useState<NavSection>('dashboard');
+  const [pendingModal, setPendingModal] = useState<DashboardQuickAction | null>(null);
 
   function handleAuthenticated(data: any) {
     setAuthToken(data.token);
@@ -45,11 +48,25 @@ export default function App() {
   }
 
   function handleLogout() {
+    signOut(auth).catch(() => {});
     setAuthToken(null);
     setUser(null);
     setCompany(null);
     setSubscription(null);
+    setPendingModal(null);
     setActiveSection('dashboard');
+  }
+
+  function handleSelectSection(section: NavSection) {
+    setPendingModal(null);
+    setActiveSection(section);
+  }
+
+  function handleQuickAction(action: DashboardQuickAction) {
+    setPendingModal(action);
+    if (action === 'create_project') setActiveSection('projects');
+    else if (action === 'log_expense') setActiveSection('expenses');
+    else if (action === 'create_invoice') setActiveSection('invoices');
   }
 
   if (!user) {
@@ -64,17 +81,45 @@ export default function App() {
       company={company}
       subscription={subscription}
       activeSection={activeSection}
-      onSelectSection={setActiveSection}
+      onSelectSection={handleSelectSection}
       onLogout={handleLogout}
       onVerifyEmail={handleVerifyEmail}
     >
       {activeSection === 'admin' && user.isSuperAdmin && <SuperAdminView />}
-      {activeSection === 'dashboard' && company && <DashboardView onNavigate={setActiveSection} />}
+      {activeSection === 'dashboard' && company && (
+        <DashboardView
+          onNavigate={handleSelectSection}
+          onQuickAction={handleQuickAction}
+          permissions={{
+            canCreateProject: hasPerm('projects.manage'),
+            canLogExpense: hasPerm('expenses.manage'),
+            canCreateInvoice: hasPerm('invoices.manage'),
+          }}
+        />
+      )}
       {activeSection === 'clients' && company && <ClientsView canManage={hasPerm('clients.manage')} />}
-      {activeSection === 'projects' && company && <ProjectsView canManage={hasPerm('projects.manage')} />}
+      {activeSection === 'projects' && company && (
+        <ProjectsView
+          canManage={hasPerm('projects.manage')}
+          initialOpenCreate={pendingModal === 'create_project'}
+          onInitialOpenConsumed={() => setPendingModal(null)}
+        />
+      )}
       {activeSection === 'quotations' && company && <QuotationsView canManage={hasPerm('quotations.manage')} />}
-      {activeSection === 'invoices' && company && <InvoicesView canManage={hasPerm('invoices.manage')} />}
-      {activeSection === 'expenses' && company && <ExpensesView canManage={hasPerm('expenses.manage')} />}
+      {activeSection === 'invoices' && company && (
+        <InvoicesView
+          canManage={hasPerm('invoices.manage')}
+          initialOpenCreate={pendingModal === 'create_invoice'}
+          onInitialOpenConsumed={() => setPendingModal(null)}
+        />
+      )}
+      {activeSection === 'expenses' && company && (
+        <ExpensesView
+          canManage={hasPerm('expenses.manage')}
+          initialOpenCreate={pendingModal === 'log_expense'}
+          onInitialOpenConsumed={() => setPendingModal(null)}
+        />
+      )}
       {activeSection === 'payments' && company && <PaymentsView canManage={hasPerm('payments.manage')} />}
       {activeSection === 'progress' && company && <ProgressView canManage={hasPerm('progress.manage')} />}
       {activeSection === 'documents' && company && <DocumentsView canManage={hasPerm('documents.manage')} />}

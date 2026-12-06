@@ -169,6 +169,7 @@ export function initializeDatabase(): void {
       project_manager_name TEXT DEFAULT '',
       status TEXT NOT NULL DEFAULT 'Planning',
       completion_pct REAL NOT NULL DEFAULT 0,
+      depends_on_project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL,
       created_at TEXT NOT NULL DEFAULT (datetime('now')),
       updated_at TEXT NOT NULL DEFAULT (datetime('now')),
       UNIQUE(company_id, project_ref)
@@ -180,9 +181,11 @@ export function initializeDatabase(): void {
       project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
       title TEXT NOT NULL,
       description TEXT DEFAULT '',
+      start_date TEXT DEFAULT '',
       due_date TEXT NOT NULL,
       weight_pct REAL NOT NULL DEFAULT 0,
       status TEXT NOT NULL DEFAULT 'Pending',
+      depends_on_milestone_id INTEGER REFERENCES project_milestones(id) ON DELETE SET NULL,
       completed_at TEXT,
       created_at TEXT NOT NULL DEFAULT (datetime('now'))
     );
@@ -415,6 +418,19 @@ export function initializeDatabase(): void {
     CREATE INDEX IF NOT EXISTS idx_documents_company ON documents(company_id);
     CREATE INDEX IF NOT EXISTS idx_audit_logs_company ON audit_logs(company_id);
   `);
+
+  // Safe additive migrations for existing databases
+  const projCols = db.prepare('PRAGMA table_info(projects)').all() as { name: string }[];
+  if (!projCols.some((c) => c.name === 'depends_on_project_id')) {
+    db.exec('ALTER TABLE projects ADD COLUMN depends_on_project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL;');
+  }
+  const msCols = db.prepare('PRAGMA table_info(project_milestones)').all() as { name: string }[];
+  if (!msCols.some((c) => c.name === 'start_date')) {
+    db.exec("ALTER TABLE project_milestones ADD COLUMN start_date TEXT DEFAULT '';");
+  }
+  if (!msCols.some((c) => c.name === 'depends_on_milestone_id')) {
+    db.exec('ALTER TABLE project_milestones ADD COLUMN depends_on_milestone_id INTEGER REFERENCES project_milestones(id) ON DELETE SET NULL;');
+  }
 }
 
 export function createDatabaseBackup(reason = 'manual'): string {
