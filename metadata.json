@@ -1,0 +1,6 @@
+{
+  "name": "BuildTrack PH",
+  "description": "Construction management, billing, expense tracking, and SaaS platform for Philippine contractors and engineering firms.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
